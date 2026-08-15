@@ -6,5 +6,5 @@
     "modifies a function called from 6 other places",
   ],
   "suggested_reviewers": ["payment_team"],
-  "confidence": "Low" | "Medium" | "High"
+  "confidence": "0" | "1"
 }
