@@ -1,22 +1,9 @@
 from urllib.parse import urljoin, urlparse
 from pathlib import Path
 from pydantic import BaseModel, ValidationError
-from bs4 import BeautifulSoup
-from datetime import datetime
 import requests
 import json
 import re
-
-DOMAIN_ROOT = "https://books.toscrape.com/"
-CACHE_DIR = Path("cache")
-OUTPUT_DIR = Path("output")
-BOOKS_FILE = OUTPUT_DIR / "books.json"
-ERRORS_FILE = OUTPUT_DIR / "errors.json"
-MAX_PAGES = 3
-
-HEADERS = {
-    "User-Agent": "FlyRankInternshipA9/1.0"
-}
 
 
 class Schema(BaseModel):
@@ -28,7 +15,6 @@ class Schema(BaseModel):
     rating: str | None
     description: str | None
     source_page: str
-    fetched_at: datetime
 
 
 def robots_exists(domain_root: str) -> bool:
@@ -154,7 +140,7 @@ def load_existing_urls(path: Path) -> set:
     return urls
 
 
-def compare_and_store(info: dict) -> None:
+def compare_and_store(info: dict) -> bool:
     """Validate against the schema and append to books.json (or errors.json)."""
     try:
         validated = Schema.model_validate(info)
@@ -164,7 +150,8 @@ def compare_and_store(info: dict) -> None:
             f.write("\n")
 
         print(f"VALID: {validated.title}")
-
+        return True
+        
     except ValidationError as e:
         error_record = {
             "data": info,
@@ -177,6 +164,7 @@ def compare_and_store(info: dict) -> None:
 
         print(f"INVALID: {info.get('product_url')}")
         print(e)
+        return False
 
 
 def main() -> None:

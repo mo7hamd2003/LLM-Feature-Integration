@@ -1,5 +1,6 @@
 # Environment (contains secrets — use .env.example for the template)
 .env
+src/main.py
 
 # Python
 __pycache__/
