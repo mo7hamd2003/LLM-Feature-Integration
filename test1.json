@@ -1,0 +1,21 @@
+{
+  "input": "diff --git a/src/utils/format.js b/src/utils/format.js
+  index 8a3f21c..1e9b4a2 100644
+  --- a/src/utils/format.js
+  +++ b/src/utils/format.js
+  @@ -1,10 +1,10 @@
+  -function formatCurrency(amount) {
+  -    return '$' + amount.toFixed(2);
+  +function formatCurrency(amount) {
+  +  return '$' + amount.toFixed(2);
+  }
+  
+  -function formatDate(date) {
+  -    return date.toISOString().split('T')[0];
+  +function formatDate(date) {
+  +  return date.toISOString().split('T')[0];
+  }
+  
+  -module.exports = { formatCurrency, formatDate };
+  +module.exports = { formatCurrency, formatDate };"
+ }

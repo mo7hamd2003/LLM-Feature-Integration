@@ -13,3 +13,7 @@ curl -X POST http://localhost:8000/pr-risk \
 curl -X POST http://localhost:8000/pr-risk \
   -H "Content-Type: application/json" \
   -d '{"input": "   "}'
+
+- I have run three consecutive tests on the model, to see if the system prompt will hold up under different conditions. The tests included valid and broken inputs, and the model performed consistently.
+
+- No superises included in the model output, the model returned consistent result, but this was just a first run, second or third run might produce different results. 
