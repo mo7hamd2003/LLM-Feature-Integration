@@ -1,24 +1,26 @@
 from pydantic import BaseModel, ValidationError, Field, field_validator
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 from dotenv import load_dotenv
 from src.llm.schema import model_validation_schema, BlastRadius
+from src.llm.client import timed_llm_call
 from pathlib import Path
 from datetime import timezone, datetime
+
 
 import json
 import os
 import openai
 
-PROMPT_VERSION = 1
+PROMPT_VERSION = "job-v1"
 
 router = APIRouter()
+LLM_ENABLED = os.getenv("LLM_ENABLED", "true").strip().lower() == "true"
 load_dotenv()
 
 client = openai.OpenAI(
     base_url= os.getenv("LLM_BASE_URL"),
     api_key= os.getenv("LLM_API_KEY"),
 )
-
 
 class PRRiskInput(BaseModel):
     input: str = Field(min_length=3, max_length=200000)
@@ -36,11 +38,8 @@ class LLMOutputError(Exception):
         self.error = error,
         super().__init__(error)
 
-
-def load_system_prompt() -> str:
-    """Load the system prompt from the prompts/job-v1.md file"""
-    project_root = Path(__file__).resolve().parents[2]
-    return (project_root / "prompts" / "job-v1.md").read_text()
+class LLMDisabledError(Exception):
+    pass
 
 def strip_fence(text: str) -> str:
     """Strip code fence from the text"""
@@ -62,32 +61,17 @@ def parse_and_validate(raw: str) -> model_validation_schema:
 
 def repair_call(diff: str, broken_output: str, error: str) -> str:
     """One retry, give the model its own broken answer and the exact validation error"""
-    response = client.chat.completions.create(
-        model=os.getenv("LLM_MODEL"),
-        temperature=0.2,
-        messages=[
-            {
-                "role": "system",
-                "content": load_system_prompt(),
-            },
-            {
-                "role": "user",
-                "content": json.dumps({"diff": diff}),
-            },
-           {
-             "role": "assistant",
-             "content": broken_output,
-           },
-           {
-               "role": "user",
-               "content": (
-                   f"Your previous answer was rejected for this reason: {error}\n"
-                   "Return only corrected JSON matching the schema."
-               ),
-           }
-        ],
-    )
-    return response.choices[0].message.content
+    return timed_llm_call(
+            diff,
+            extra_messages=[
+                {"role": "assistant", "content": broken_output},
+                {"role": "user", "content": (
+                    f"Your previous answer was rejected for this reason: {error}\n"
+                    "Return only corrected JSON matching the schema."
+                )},
+            ],
+            is_repair=True,
+        )
 
 def quarantine(diff: str, raw_output: str, error: str):
     """Quarantine the given diff, raw output, and error by logging them to a file"""
@@ -105,32 +89,12 @@ def quarantine(diff: str, raw_output: str, error: str):
 
 
 def call_llm(diff: str) -> str:
-    """Call the LLM to get a risk assessment for the given diff"""
-    if os.getenv("LLM_STUB") == "1":
-        return model_validation_schema(
-            blast_radius=BlastRadius.medium,
-            reasons=["stubbed response, LLM_STUB=1, no live call made"],
-            suggested_reviewers=["stub-team"],
-            confidence=0.5,
-        )
-    response = client.chat.completions.create(
-        model=os.getenv("LLM_MODEL"),
-        temperature=0.2,
-        messages=[
-            {
-                "role": "system",
-                "content": load_system_prompt(),
-            },
-            {
-                "role": "user",
-                "content": json.dumps({"diff": diff}),
-            },
-        ],
-    )
-    return response.choices[0].message.content
+    return timed_llm_call(diff)
 
 def get_pr_risk(diff: str) -> model_validation_schema:
     """Get the PR risk by calling the LLM and parsing the response"""
+    if not LLM_ENABLED:
+        raise LLMDisabledError("LLM calls are disabled via LLM_ENABLED=false")
     raw = call_llm(diff)
     try:
         return parse_and_validate(raw)
@@ -146,7 +110,6 @@ def get_pr_risk(diff: str) -> model_validation_schema:
 @router.post("/pr-risk", response_model=model_validation_schema)
 def pr_risk(payload: PRRiskInput):
     """Endpoint to get PR risk"""
-    print("pr_risk route hit", flush=True)
     try:
         return get_pr_risk(payload.input)
     except LLMOutputError:
@@ -154,6 +117,10 @@ def pr_risk(payload: PRRiskInput):
             status_code=422,
             detail="Model output did not match the required schema after one repair attempt. See logs/quarantine.jsonl.",
         )
+    except LLMDisabledError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except openai.APIStatusError as e:
+        raise HTTPException(status_code=504, detail=f"LLM timeout: {e}")
     except openai.APIConnectionError as e:
         raise HTTPException(status_code=502, detail=f"LLM unreachable: {e}")
     except openai.AuthenticationError as e:
